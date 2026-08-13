@@ -747,6 +747,12 @@ document.getElementById('submitPostBtn').addEventListener('click', () => {
 
 render();
 
+if (firebaseReady) {
+  seedIfEmpty()
+    .catch(err => console.error('Failed to seed posts:', err))
+    .finally(subscribeToPosts);
+}
+
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("sw.js").catch(err => console.warn("Service worker registration failed:", err));
