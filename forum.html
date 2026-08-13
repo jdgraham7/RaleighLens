@@ -709,17 +709,33 @@ document.getElementById('submitPostBtn').addEventListener('click', () => {
     alert('Please add a title and some details before publishing.');
     return;
   }
-  posts.unshift({
-    id: 'p' + Date.now(), neighborhood, author, title, body,
+  if (!firebaseReady){
+    alert("This post can't be saved yet — Firebase isn't configured. See the banner at the top of the page for setup steps.");
+    return;
+  }
+
+  const submitBtn = document.getElementById('submitPostBtn');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Publishing…';
+
+  addPost({
+    neighborhood, author, title, body,
     votes: 0, ts: Date.now(), comments: []
+  }).then(() => {
+    document.getElementById('postTitle').value = '';
+    document.getElementById('postBody').value = '';
+    document.getElementById('postAuthor').value = '';
+    overlay.classList.remove('open');
+    activeNeighborhood = neighborhood;
+    // No manual render() needed — the onSnapshot listener from
+    // subscribeToPosts() picks up the new post and re-renders.
+  }).catch(err => {
+    console.error('Failed to publish post:', err);
+    alert('Something went wrong publishing your post. Please try again.');
+  }).finally(() => {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Publish post';
   });
-  savePosts(posts);
-  document.getElementById('postTitle').value = '';
-  document.getElementById('postBody').value = '';
-  document.getElementById('postAuthor').value = '';
-  overlay.classList.remove('open');
-  activeNeighborhood = neighborhood;
-  render();
 });
 
 /* ---------- deep link support: forum.html?neighborhood=oakwood ---------- */
