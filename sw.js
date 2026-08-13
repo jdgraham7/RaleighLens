@@ -4,7 +4,7 @@
 // Bump CACHE_NAME whenever you deploy a change to force clients to
 // fetch the new version.
 
-const CACHE_NAME = "site-shell-v1";
+const CACHE_NAME = "site-shell-v2";
 
 const APP_SHELL = [
   "./index.html",
