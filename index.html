@@ -367,39 +367,35 @@
     }
     .toggle-switch input:checked + .toggle-track::after { transform: translateX(18px); background: white; }
 
-    /* ── Mini Overview Map ────────────────────────────────────── */
-    #overview-wrapper {
-      margin-top: 4px;
-      border-radius: var(--radius);
-      overflow: hidden;
-      border: 1px solid var(--border);
-      transition: border-color 0.3s;
-      position: relative;
-    }
-    #overview-wrapper:hover { border-color: var(--accent); }
-
-    #overviewDiv {
+    /* ── Share View ───────────────────────────────────────────── */
+    .share-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
       width: 100%;
-      height: 180px;
-      display: block;
-      cursor: crosshair;
+      padding: 8px 14px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.2s, color 0.2s, background 0.2s;
     }
+    .share-btn + .share-btn { margin-top: 8px; }
+    .share-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .share-btn:active { transform: translateY(1px); }
+    .share-btn.success { border-color: var(--success); color: var(--success); }
 
-    #overview-label {
-      position: absolute;
-      bottom: 6px;
-      left: 6px;
-      background: rgba(0,0,0,0.55);
-      color: #fff;
-      font-size: 10px;
-      font-family: var(--font-mono);
-      padding: 2px 7px;
-      border-radius: 4px;
-      pointer-events: none;
-      letter-spacing: 0.04em;
+    #share-status {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 8px;
+      min-height: 14px;
+      text-align: center;
     }
-
-    body.light-mode #overview-label { background: rgba(255,255,255,0.7); color: #1e2937; }
 
     /* ── Coord display ────────────────────────────────────────── */
     .coord-display {
@@ -821,24 +817,20 @@
       <div class="section-resize-grip" data-body="body-basemap"></div>
     </div>
 
-    <!-- ── VIEW / OVERVIEW MAP ───────────────────────────────── -->
+    <!-- ── SHARE VIEW ───────────────────────────────────────── -->
     <div class="sidebar-section" id="sec-view">
       <div class="section-header" data-target="body-view">
-        <h3>Overview Map</h3>
+        <h3>Share View</h3>
         <span class="section-chevron">▼</span>
       </div>
-      <div class="section-body" id="body-view" style="max-height: 260px; padding: 10px 10px 6px 10px;">
-        <div class="toggle-row" style="margin-bottom: 8px;">
-          <span style="font-size:12px; color: var(--text-muted);">Show overview</span>
-          <label class="toggle-switch">
-            <input type="checkbox" id="toggle-overview" checked />
-            <div class="toggle-track"></div>
-          </label>
-        </div>
-        <div id="overview-wrapper">
-          <div id="overviewDiv"></div>
-          <div id="overview-label">Click to jump · Syncs with main map</div>
-        </div>
+      <div class="section-body" id="body-view" style="padding: 10px;">
+        <button class="share-btn" id="copy-link-btn" title="Copy a link that reopens the map at this exact spot">
+          🔗 Copy Link to This View
+        </button>
+        <button class="share-btn" id="export-image-btn" title="Download a PNG snapshot of the current map">
+          🖼️ Export Image (PNG)
+        </button>
+        <div id="share-status"></div>
       </div>
       <div class="section-resize-grip" data-body="body-view"></div>
     </div>
@@ -1008,29 +1000,13 @@ require([
 
   // ── State ──────────────────────────────────────────────────
   let currentView    = null;
-  let overviewView   = null;
-  let extentGraphic  = null;
   let activeDrawTool = null;
   let drawInstance   = null;
   let activeMeasure  = null;
   let measureWidget  = null;
   let bookmarks      = JSON.parse(localStorage.getItem("gis_bookmarks") || "[]");
-  let overviewVisible = true;
-
-  // Exposed so code outside this closure (the mobile sidebar toggle,
-  // defined later in a separate <script> block) can force the overview
-  // map to re-sync/repaint after the sidebar drawer slides into view.
-  window.__nudgeOverviewMap = function() {
-    if (!overviewView || !mainView) return;
-    overviewView.goTo({
-      center: mainView.center,
-      zoom: Math.max(0, mainView.zoom - 5)
-    }, { animate: false }).catch(() => {});
-  };
 
   const graphicsLayer = new GraphicsLayer({ title: "Drawings" });
-  // Separate graphics layer just for the overview extent box
-  const overviewExtentLayer = new GraphicsLayer();
 
   const $ = id => document.getElementById(id);
 
@@ -1040,20 +1016,28 @@ require([
   }
 
   // ── Main Map ───────────────────────────────────────────────
-  const map = new Map({ basemap: "dark-gray-vector", layers: [graphicsLayer] });
+  // Deep-link support: a URL like ?lon=-78.65&lat=35.79&z=12&basemap=osm
+  // (created by the "Copy Link to This View" button) reopens the map at
+  // that exact spot instead of the default center/zoom/basemap.
+  const shareParams = new URLSearchParams(window.location.search);
+  const linkLon      = parseFloat(shareParams.get("lon"));
+  const linkLat       = parseFloat(shareParams.get("lat"));
+  const linkZoom      = parseFloat(shareParams.get("z"));
+  const linkBasemap   = shareParams.get("basemap");
+  const validBasemaps = ["dark-gray-vector", "streets-vector", "satellite", "topo-vector", "hybrid", "osm"];
 
-  // Overview map uses a lighter basemap so it contrasts with main
-  const overviewMap = new Map({
-    basemap: "gray-vector",
-    layers: [overviewExtentLayer]
-  });
+  const initialBasemap = validBasemaps.includes(linkBasemap) ? linkBasemap : "dark-gray-vector";
+  const initialCenter  = (Number.isFinite(linkLon) && Number.isFinite(linkLat)) ? [linkLon, linkLat] : [-78.6569, 35.7915];
+  const initialZoom    = Number.isFinite(linkZoom) ? linkZoom : 10;
+
+  const map = new Map({ basemap: initialBasemap, layers: [graphicsLayer] });
 
   // ── Build main view ────────────────────────────────────────
   const mainView = new MapView({
     container: "viewDiv",
     map: map,
-    center: [-78.6569, 35.7915],
-    zoom: 10
+    center: initialCenter,
+    zoom: initialZoom
   });
 
   mainView.ui.remove("zoom");
@@ -1092,131 +1076,58 @@ require([
     loadDefaultDatasets();
     loadSavedLayers();
 
-    // Defer overview map creation until the browser has finished laying
-    // out the sidebar. Creating a MapView while its container hasn't
-    // settled (e.g. mid-layout, or off-screen inside the mobile sidebar
-    // drawer) can leave it permanently blank since ArcGIS only repaints
-    // on an actual container *resize*, not a position/visibility change.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      initOverviewMap();
-    }));
+    // If a link brought us here with a specific basemap, highlight the
+    // matching button in the sidebar instead of the default "Dark Gray".
+    document.querySelectorAll(".basemap-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.id === initialBasemap);
+    });
   }, err => {
     setStatus("", "Error loading map");
     console.error(err);
   });
 
   // ══════════════════════════════════════════════════════════
-  // ── MINI OVERVIEW MAP ────────────────────────────────────
+  // ── SHARE VIEW (copy link + export image) ─────────────────
   // ══════════════════════════════════════════════════════════
 
-  function initOverviewMap() {
-    overviewView = new MapView({
-      container: "overviewDiv",
-      map: overviewMap,
-      // Start zoomed out 5 levels from main
-      center: mainView.center,
-      zoom: Math.max(0, mainView.zoom - 5),
-      // Disable all interaction widgets on the overview
-      ui: { components: [] },
-      navigation: {
-        mouseWheelZoomEnabled: false,
-        browserTouchPanEnabled: false
-      }
-    });
-
-    // Remove the default attribution / zoom controls
-    overviewView.ui.empty("bottom-left");
-    overviewView.ui.empty("bottom-right");
-    overviewView.ui.empty("top-left");
-    overviewView.ui.empty("top-right");
-
-    overviewView.when(() => {
-      // Draw the initial extent box
-      updateOverviewExtent();
-
-      // Keep the overview synced as main map moves
-      mainView.watch("extent", () => {
-        updateOverviewExtent();
-      });
-
-      mainView.watch("center", () => {
-        if (!overviewView) return;
-        overviewView.goTo({
-          center: mainView.center,
-          zoom: Math.max(0, mainView.zoom - 5)
-        }, { animate: false }).catch(() => {});
-      });
-
-      mainView.watch("zoom", () => {
-        if (!overviewView) return;
-        overviewView.goTo({
-          center: mainView.center,
-          zoom: Math.max(0, mainView.zoom - 5)
-        }, { animate: false }).catch(() => {});
-      });
-    });
-
-    // Click on overview to jump main map there
-    overviewView.on("click", evt => {
-      const pt = overviewView.toMap({ x: evt.x, y: evt.y });
-      if (!pt || !mainView) return;
-      mainView.goTo({ center: pt }, { duration: 400, easing: "ease-in-out" }).catch(() => {});
-    });
+  function showShareStatus(text, isSuccess) {
+    const el = $("share-status");
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = isSuccess ? "var(--success)" : "var(--danger)";
+    setTimeout(() => { el.textContent = ""; }, 3000);
   }
 
-  function updateOverviewExtent() {
-    if (!overviewView || !mainView || !mainView.extent) return;
+  $("copy-link-btn").addEventListener("click", () => {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.searchParams.set("lon", mainView.center.longitude.toFixed(6));
+    url.searchParams.set("lat", mainView.center.latitude.toFixed(6));
+    url.searchParams.set("z", Math.round(mainView.zoom));
+    url.searchParams.set("basemap", map.basemap.id || map.basemap);
 
-    overviewExtentLayer.removeAll();
-
-    const ext = mainView.extent;
-
-    // Build a polygon from the current main map extent
-    const ring = [
-      [ext.xmin, ext.ymin],
-      [ext.xmax, ext.ymin],
-      [ext.xmax, ext.ymax],
-      [ext.xmin, ext.ymax],
-      [ext.xmin, ext.ymin]
-    ];
-
-    const extentPoly = new Polygon({
-      rings: [ring],
-      spatialReference: ext.spatialReference
+    navigator.clipboard.writeText(url.toString()).then(() => {
+      showShareStatus("✓ Link copied to clipboard", true);
+    }).catch(() => {
+      showShareStatus("Couldn't copy — copy from address bar instead", false);
     });
+  });
 
-    extentGraphic = new Graphic({
-      geometry: extentPoly,
-      symbol: {
-        type: "simple-fill",
-        color: [239, 68, 68, 0.15],   // red tint fill
-        outline: {
-          color: [239, 68, 68, 1],    // solid red border
-          width: 2
-        }
-      }
+  $("export-image-btn").addEventListener("click", () => {
+    showShareStatus("Generating image…", true);
+    mainView.takeScreenshot({ format: "png" }).then(screenshot => {
+      const link = document.createElement("a");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      link.download = `map-view-${stamp}.png`;
+      link.href = screenshot.dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showShareStatus("✓ Image downloaded", true);
+    }).catch(err => {
+      console.error(err);
+      showShareStatus("Couldn't generate image", false);
     });
-
-    overviewExtentLayer.add(extentGraphic);
-  }
-
-  // Toggle overview visibility
-  $("toggle-overview").addEventListener("change", e => {
-    overviewVisible = e.target.checked;
-    const wrapper = $("overview-wrapper");
-    if (overviewVisible) {
-      wrapper.style.display = "block";
-      // Re-sync position
-      if (overviewView && mainView) {
-        overviewView.goTo({
-          center: mainView.center,
-          zoom: Math.max(0, mainView.zoom - 5)
-        }, { animate: false }).catch(() => {});
-        updateOverviewExtent();
-      }
-    } else {
-      wrapper.style.display = "none";
-    }
   });
 
   // ── Basemap ────────────────────────────────────────────────
@@ -1974,10 +1885,6 @@ document.querySelectorAll(".section-resize-grip").forEach(grip => {
   function openSidebar() {
     sidebar.classList.add("open");
     backdrop.classList.add("visible");
-    // Give the drawer's slide-in transition (0.25s) time to finish, then
-    // force the overview map to repaint — it may have been created while
-    // off-screen and never received the resize trigger it needs.
-    setTimeout(() => window.__nudgeOverviewMap && window.__nudgeOverviewMap(), 300);
   }
 
   toggleBtn.addEventListener("click", () => {
